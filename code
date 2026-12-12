@@ -1,1 +1,95 @@
+#include <Arduino.h>
+
+const int MQ_PIN = 34;
+const int SERVO_PIN = 33;
+const int RELAY_PIN = 26;
+const int BUZZER_PIN = 25;
+
+// Ngưỡng thử tại D34, đơn vị mV. Không phải ppm hay tiêu chuẩn sức khỏe.
+const int ON_MV = 150;
+const int OFF_MV = 105;
+const unsigned long WARM_MS = 20000;
+const unsigned long ON_MS = 2000;
+const unsigned long OFF_MS = 3000;
+const unsigned long SAMPLE_MS = 200;
+
+bool ventilation = false;
+bool automaticMode = true;
+bool warmed = false;
+bool waiting = false;
+unsigned long startAt, lastSample, since, lastReport;
+
+void setVentilation(bool on) {
+  ventilation = on;
+  waiting = false;
+  digitalWrite(RELAY_PIN, on ? HIGH : LOW);
+  digitalWrite(BUZZER_PIN, on ? HIGH : LOW);
+  // MG996R trong link dùng xung 544–2400 us tương ứng 0–180 độ.
+  const int angle = on ? 80 : 10;
+  const unsigned long pulse = 544UL + (1856UL * angle + 90UL) / 180UL;
+  ledcWrite(SERVO_PIN, (pulse * 16384UL + 10000UL) / 20000UL);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(MQ_PIN, INPUT);
+  pinMode(RELAY_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  ledcAttach(SERVO_PIN, 50, 14);
+  setVentilation(false);
+  startAt = millis();
+  lastSample = startAt - SAMPLE_MS;
+  lastReport = startAt - 1000UL;
+  Serial.println("D34: BAT >= 150 mV / 2 s, TAT <= 105 mV / 3 s");
+  Serial.println("Gui 1 = thu bat, 0 = thu tat, A = tu dong");
+}
+
+void loop() {
+  while (Serial.available() > 0) {
+    int c = Serial.read();
+    if (c == '1' || c == '0') {
+      automaticMode = false;
+      setVentilation(c == '1');
+    } else if (c == 'a' || c == 'A') {
+      automaticMode = true;
+      waiting = false;
+    }
+  }
+  unsigned long now = millis();
+  if (now - lastSample < SAMPLE_MS) {
+    delay(10);
+    return;
+  }
+  lastSample = now;
+  if (now - startAt >= WARM_MS) warmed = true;
+
+  unsigned long sum = 0;
+  for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(MQ_PIN);
+  int mv = (sum + 4) / 8;
+
+  // Trong khoảng giữa hai ngưỡng, giữ nguyên trạng thái và hủy đếm.
+  bool change = ventilation ? mv <= OFF_MV : mv >= ON_MV;
+  if (!automaticMode || !warmed || !change) {
+    waiting = false;
+  } else if (!waiting) {
+    since = now;
+    waiting = true;
+  } else if (now - since >= (ventilation ? OFF_MS : ON_MS)) {
+    setVentilation(!ventilation);
+  }
+
+  if (now - lastReport >= 1000UL) {
+    lastReport = now;
+    if (!automaticMode) Serial.print("THU TAY");
+    else if (!warmed) {
+      Serial.print("LAM NONG ");
+      Serial.print((WARM_MS - (now - startAt) + 999UL) / 1000UL);
+      Serial.print(" s");
+    } else Serial.print("AUTO");
+    Serial.print(" | D34 = ");
+    Serial.print(mv);
+    Serial.print(" mV | ");
+    Serial.println(ventilation ? "Quat + coi BAT | 80 do" : "Quat + coi TAT | 10 do");
+  }
+}
 
