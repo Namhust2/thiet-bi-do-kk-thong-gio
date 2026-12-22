@@ -13,7 +13,7 @@ const unsigned long ON_MS = 2000;
 const unsigned long OFF_MS = 3000;
 const unsigned long SAMPLE_MS = 200;
 
-// Còi kêu 2 giây đầu mỗi chu kỳ 20 giây, tính từ lúc bật quạt.
+// Còi kêu 0,5 giây đầu mỗi chu kỳ 20 giây, tính từ lúc bật quạt.
 const unsigned long BUZZER_ON_MS = 500UL;
 const unsigned long BUZZER_PERIOD_MS = 20000UL;
 
