@@ -13,21 +13,51 @@ const unsigned long ON_MS = 2000;
 const unsigned long OFF_MS = 3000;
 const unsigned long SAMPLE_MS = 200;
 
+// Còi kêu 2 giây đầu mỗi chu kỳ 20 giây, tính từ lúc bật quạt.
+const unsigned long BUZZER_ON_MS = 500UL;
+const unsigned long BUZZER_PERIOD_MS = 20000UL;
+
 bool ventilation = false;
 bool automaticMode = true;
 bool warmed = false;
 bool waiting = false;
+bool buzzerOn = false;
 unsigned long startAt, lastSample, since, lastReport;
+unsigned long buzzerCycleStart = 0;
+
+void setBuzzer(bool on) {
+  buzzerOn = on;
+  digitalWrite(BUZZER_PIN, on ? HIGH : LOW);
+}
+
+void updateBuzzer(unsigned long now) {
+  if (!ventilation) return;
+
+  unsigned long elapsed = now - buzzerCycleStart;
+  if (elapsed >= BUZZER_PERIOD_MS) {
+    // Giữ đúng nhịp kể cả khi vòng lặp chạy trễ vài mili giây.
+    elapsed %= BUZZER_PERIOD_MS;
+    buzzerCycleStart = now - elapsed;
+  }
+  const bool shouldBeOn = elapsed < BUZZER_ON_MS;
+  if (shouldBeOn != buzzerOn) setBuzzer(shouldBeOn);
+}
 
 void setVentilation(bool on) {
+  // Chỉ bắt đầu nhịp mới khi quạt chuyển từ tắt sang bật.
+  if (on && !ventilation) {
+    buzzerCycleStart = millis();
+    setBuzzer(true);
+  } else if (!on) {
+    setBuzzer(false);
+  }
   ventilation = on;
   waiting = false;
   digitalWrite(RELAY_PIN, on ? HIGH : LOW);
-  digitalWrite(BUZZER_PIN, on ? HIGH : LOW);
-  // MG996R trong link dùng xung 544–2400 us tương ứng 0–180 độ.
-  const int angle = on ? 80 : 10;
-  const unsigned long pulse = 544UL + (1856UL * angle + 90UL) / 180UL;
-  ledcWrite(SERVO_PIN, (pulse * 16384UL + 10000UL) / 20000UL);
+  
+// Điều khiển thử servo SG90
+const unsigned long pulse = on ? 1700UL : 1300UL;
+ledcWrite(SERVO_PIN, (pulse * 16384UL + 10000UL) / 20000UL);
 }
 
 void setup() {
@@ -41,6 +71,7 @@ void setup() {
   lastSample = startAt - SAMPLE_MS;
   lastReport = startAt - 1000UL;
   Serial.println("D34: BAT >= 150 mV / 2 s, TAT <= 105 mV / 3 s");
+  Serial.println("Khi quat bat: coi keu 2 s, nghi 18 s, lap lai.");
   Serial.println("Gui 1 = thu bat, 0 = thu tat, A = tu dong");
 }
 
@@ -56,6 +87,8 @@ void loop() {
     }
   }
   unsigned long now = millis();
+  // Cập nhật còi cả trong thời gian chờ lấy mẫu MQ135.
+  updateBuzzer(now);
   if (now - lastSample < SAMPLE_MS) {
     delay(10);
     return;
@@ -88,8 +121,10 @@ void loop() {
     } else Serial.print("AUTO");
     Serial.print(" | D34 = ");
     Serial.print(mv);
-    Serial.print(" mV | ");
-    Serial.println(ventilation ? "Quat + coi BAT | 80 do" : "Quat + coi TAT | 10 do");
+    Serial.print(" mV | Quat ");
+    Serial.print(ventilation ? "BAT" : "TAT");
+    Serial.print(" | Coi ");
+    Serial.print(buzzerOn ? "BAT" : "TAT");
+    Serial.println(ventilation ? " | 80 do" : " | 10 do");
   }
 }
-
